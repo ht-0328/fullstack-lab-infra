@@ -1,29 +1,48 @@
 # fullstack-lab-infra
 
-AWS のインフラ（Terraform と、AWS CLI と Terraform を入れた道具のコンテナ）。[fullstack-lab](https://github.com/ht-0328/fullstack-lab) の一部で、集約リポジトリの `infra/` に submodule として入ります。全体の構成は fullstack-lab の README を、何を作るかは fullstack-lab の設計の文書 [docs/design/infra/](https://github.com/ht-0328/fullstack-lab/blob/main/docs/design/infra/README.md) を、作る順序と進み具合は issue [fullstack-lab#13](https://github.com/ht-0328/fullstack-lab/issues/13) を参照してください。
+学習用のタスク管理アプリ [fullstack-lab](https://github.com/ht-0328/fullstack-lab) を、AWS で動かすためのインフラのリポジトリです。
+
+- 今あるもの: 道具のコンテナ（AWS CLI と Terraform を入れたコンテナ）と、CI
+- Terraform のコード（`*.tf`）: このリポジトリには、まだ無い
+- AWS CLI: AWS をコマンドで操作するツール
+- Terraform: AWS の構成をコードで書いて、そのとおりに作るツール
+- サブモジュール: fullstack-lab の `infra/`
+- 作るものの設計: fullstack-lab の [docs/design/infra/](https://github.com/ht-0328/fullstack-lab/blob/main/docs/design/infra/README.md)
+- 作る順序と進み具合: issue [fullstack-lab#13](https://github.com/ht-0328/fullstack-lab/issues/13)
+
+## フォルダ構成
+
+```
+infra/
+├── Dockerfile      # 道具のコンテナのイメージ
+├── compose.yaml    # 道具のコンテナの起動の定義
+└── .gitignore      # git に入れないファイルの指定
+```
 
 ## 道具のコンテナ
 
-AWS CLI と Terraform はホストに入れず、[Dockerfile](Dockerfile) のイメージに入れます。中に入って、公式のドキュメントどおりにコマンドを打ちます。
+- AWS CLI と Terraform は、ホストに入れません。[Dockerfile](Dockerfile) のイメージに入れます。
+- コンテナの中に入り、公式のドキュメントのとおりにコマンドを打ちます。
 
 ```bash
 cd infra                        # fullstack-lab から使うとき。このリポジトリの直下で打つ
 docker compose run --rm tools   # 中のシェルに入る（初回はイメージを作る）
 ```
 
-入るとプロンプトが `[tools] /work$` に変わります。
-
-`exit` でコンテナから出ます。`--rm` なので、出るとコンテナは消えます。
+- 入ると、プロンプトが `[tools] /work$` に変わります。
+- `exit` で出ます。出ると、コンテナは消えます（`--rm` を付けているため）。
 
 | 項目 | 内容 |
 |---|---|
-| バージョン | Dockerfile の 2 つの `FROM` のタグで固定する（AWS CLI 2.39.3、Terraform 1.17.1）。Dockerfile を変えたら `docker compose run --rm --build tools` で作り直す |
-| 作業ディレクトリ | コンテナの `/work` がこのリポジトリ |
-| 動かすユーザー | ホストのユーザー（既定は uid 1000）。違うときは `HOST_UID` と `HOST_GID` を渡す |
+| バージョン | AWS CLI 2.39.3、Terraform 1.17.1。[Dockerfile](Dockerfile) の 2 つの `FROM` のタグで固定する |
+| イメージの作り直し | Dockerfile を変えたら、`docker compose run --rm --build tools` |
+| 作業ディレクトリ | コンテナの `/work`。このリポジトリの直下と同じ場所 |
+| 実行ユーザー | ホストのユーザー（既定は uid 1000）。違うときは、環境変数 `HOST_UID` と `HOST_GID` で指定する |
+| リージョン | `ap-northeast-1`（[compose.yaml](compose.yaml) の `AWS_REGION`） |
 
-## ログイン
+## AWS へのログイン
 
-初めて使うときと、期限が切れたときは、コンテナの中で次を打ちます。
+初めて使うときと、期限が切れたときに、コンテナの中で次のコマンドを打ちます。
 
 ```bash
 aws login --remote
@@ -31,33 +50,45 @@ aws sts get-caller-identity   # Arn が user/Administrator で終われば成功
 ```
 
 1. 表示された URL を、ホストのブラウザで開きます。
-2. IAM ユーザーでサインインします。アカウント ID、ユーザー名、パスワードの順に入れます。
+2. IAM ユーザーでサインインします。アカウント ID、ユーザー名、パスワードの順に入力します。
 3. ブラウザに出たコードをターミナルに貼り、Enter を押します。
 
-パスワードはブラウザにだけ入れます。ターミナルには入れません。
+- パスワードは、ブラウザにだけ入力します。ターミナルには入力しません。
+- 手元から AWS を操作しない日は、`aws logout` で、保存した認証情報を消せます。
 
-### いつログインし直すか
+### ログインの有効期限
 
-ログインの結果は、ホストの `~/.aws`（コンテナには `/home/infra/.aws` として渡す）に保存されます。コンテナを消しても、イメージを作り直しても、ログインはそのまま残ります。
+- 認証情報は、ホストの `~/.aws` に保存されます。コンテナには `/home/infra/.aws` として渡します。
+- そのため、コンテナを消しても、イメージを作り直しても、ログインは残ります。
 
-| 起きること | ログインし直すか |
+| 状況 | 再ログイン |
 |---|---|
-| `exit` でコンテナを出て、また入る | 要らない |
-| イメージを作り直す | 要らない |
-| 15 分ごとの認証情報の期限 | 要らない。AWS CLI が自動で更新する |
-| サインインから最大 12 時間（IAM ユーザーのセッションの長さ）が過ぎる | 要る。`aws` や `terraform` が認証エラーで止まる |
-| ホストの `~/.aws/login/cache` を消す | 要る |
+| `exit` でコンテナを出て、また入る | 不要 |
+| イメージを作り直す | 不要 |
+| 15 分ごとに認証情報の期限が切れる | 不要。AWS CLI が自動で更新する |
+| サインインから最大 12 時間が過ぎる（IAM ユーザーのセッションの長さ） | 必要。`aws` や `terraform` が認証エラーで止まる |
+| ホストの `~/.aws/login/cache` を消す | 必要 |
 
-期限は AWS の文書「[Login for AWS local development using console credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)」に書かれています。手元から AWS を操作しない日は、`aws logout` で保存した認証情報を消せます。
+期限は、AWS の文書「[Login for AWS local development using console credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)」に書かれています。
 
-## 公開のリポジトリなので出さないもの
+## git に入れないファイル
 
-アカウント ID、アクセスキー、`~/.aws` の中身（ログインの認証情報）、state（`*.tfstate`）、state のバケット名を書く `backend.hcl` は、git にもログにも出しません。`.gitignore` で除いています。
+このリポジトリは公開しています。次のものは、git にもログにも出しません。
 
-## テスト
+- アカウント ID
+- アクセスキー
+- `~/.aws` の中身（ログインの認証情報）
+- state（`*.tfstate`。Terraform が、作ったリソースを記録するファイル）
+- `backend.hcl`（state を置くバケットの名前を書くファイル）
 
-| 種類 | 実行 | 確認すること |
-|---|---|---|
-| 形式と構文 | CI（PR と main への push。[.github/workflows/ci.yml](.github/workflows/ci.yml)） | 道具のイメージが作れる。`terraform fmt -check` と、`*.tf` のあるディレクトリごとの `terraform validate` が通る |
+`.terraform/`、`*.tfstate`、`backend.hcl` は、[.gitignore](.gitignore) で除いています。
 
-CI は AWS に接続しません。`terraform init -backend=false` で初期化し、AWS の認証情報を使わずに書き方の誤りだけを見ます。手元で同じことを確かめるときは、コンテナの中で `terraform fmt -check -recursive` を打ちます。
+## CI
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) は、PR と main への push で、次の 3 つを確かめます。
+
+- 道具のコンテナのイメージを作れること
+- Terraform のコードの書式が揃っていること（`terraform fmt -check`）
+- Terraform のコードに構文の誤りが無いこと（`*.tf` のあるディレクトリごとに `terraform validate`）
+
+CI は、AWS に接続しません。認証情報を使わずに、書き方の誤りだけを確かめます。手元で同じ確認をするときは、コンテナの中で `terraform fmt -check -recursive` を打ちます。
